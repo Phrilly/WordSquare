@@ -57,8 +57,10 @@ const BOGGLE_UK_SPELLING_MAP = {
 const SHAME_BUCKET_INCREMENT = 10;
 const SHAME_BUCKET_DRAIN_PER_SECOND = SHAME_BUCKET_INCREMENT / 60;
 const SHAME_WARNING_1_THRESHOLD = 35;
-const SHAME_WARNING_2_THRESHOLD = 60;
-const SHAME_FLAG_THRESHOLD = 85;
+// Warning 2 and the flag threshold raised 25% (60->75, 85->106); warning 1
+// is left unchanged.
+const SHAME_WARNING_2_THRESHOLD = 75;
+const SHAME_FLAG_THRESHOLD = 106;
 const SHAME_WARNING_1_TEXT = 'That\'s a lot of guesses \u2014 slow down and think of a word you actually know.';
 const SHAME_WARNING_2_TEXT = 'Still guessing a lot. Keep this up and you\'ll earn a Monster of Shame.';
 const SHAME_FLAGGED_TEXT = 'You\'ve earned the Monster of Shame for too much guessing this game \uD83D\uDC7E';
@@ -724,9 +726,48 @@ function createLeaderboardRow(entry, index, isInteractive = true, showRounds = f
     initialsGroup.append(tile);
   }
 
+  const scoreCell = document.createElement('div');
+  scoreCell.className = 'lb-score-cell';
+
   const score = document.createElement('div');
   score.className = 'lb-score-tile';
-  score.textContent = String(entry.score);
+
+  // A flagged entry's real score briefly shows, then the Monster of Shame
+  // animates in and "eats" it, leaving small SHAME letter tiles behind. The
+  // row's own aria-label already announces the real score, so this sequence
+  // is purely decorative and hidden from assistive tech.
+  if (entry.flagged) {
+    score.classList.add('lb-score-shamed');
+    score.title = 'Monster of Shame';
+
+    const decoy = document.createElement('span');
+    decoy.className = 'lb-score-decoy';
+    decoy.textContent = String(entry.score);
+    decoy.setAttribute('aria-hidden', 'true');
+
+    const shameTiles = document.createElement('div');
+    shameTiles.className = 'lb-shame-tiles';
+    shameTiles.setAttribute('aria-hidden', 'true');
+    for (const letter of 'SHAME') {
+      const tile = document.createElement('span');
+      tile.className = 'lb-shame-letter';
+      tile.textContent = letter;
+      shameTiles.append(tile);
+    }
+    score.append(decoy, shameTiles);
+    scoreCell.append(score);
+
+    const monsterEl = document.createElement('span');
+    monsterEl.className = 'lb-monster-chomp';
+    monsterEl.title = 'Monster of Shame';
+    monsterEl.setAttribute('aria-hidden', 'true');
+    monsterEl.textContent = '\u{1F47E}';
+    scoreCell.append(monsterEl);
+  } else {
+    score.textContent = String(entry.score);
+    scoreCell.append(score);
+  }
+
   row.append(rank, initialsGroup);
   if (marker !== '') {
     const markerEl = document.createElement('span');
@@ -735,19 +776,11 @@ function createLeaderboardRow(entry, index, isInteractive = true, showRounds = f
     markerEl.textContent = marker;
     row.append(markerEl);
   }
-  if (entry.flagged) {
-    const shameEl = document.createElement('span');
-    shameEl.className = 'lb-monster-badge';
-    shameEl.title = 'Monster of Shame';
-    shameEl.setAttribute('aria-label', 'Monster of Shame');
-    shameEl.textContent = '\u{1F47E}';
-    row.append(shameEl);
-  }
   if (showRounds) {
     row.classList.add('has-rounds');
     row.append(createRoundScoreTiles(entry));
   }
-  row.append(score);
+  row.append(scoreCell);
   item.append(row);
   if (!isInteractive) return item;
 
