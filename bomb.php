@@ -17,6 +17,7 @@ function autoVer($url) {
 <head>
   <meta charset="UTF-8">
   <meta name="viewport" content="width=device-width, initial-scale=1.0">
+  <link rel="manifest" href="manifest.webmanifest">
   <title>Word Square: Bomb Variant</title>
   <link rel="icon" type="image/png" href="favicon.png">
   <link rel="apple-touch-icon" href="favicon.png">
@@ -177,6 +178,7 @@ function autoVer($url) {
   <script src="<?= autoVer('js/render.js') ?>" defer></script>
   <script src="<?= autoVer('js/gameplay.js') ?>" defer></script>
   <script src="<?= autoVer('js/gameplay-bomb.js') ?>" defer></script>
+  <script src="<?= autoVer('js/nudges.js') ?>" defer></script>
   <script src="<?= autoVer('js/leaderboard.js') ?>" defer></script>
   <script src="<?= autoVer('js/ai.js') ?>" defer></script>
   <script src="<?= autoVer('js/startup.js') ?>" defer></script>

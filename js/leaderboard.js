@@ -92,6 +92,7 @@ async function submitHighscore() {
   if (initials.length === 0) initials = "---";
 
   let isNewTopScore = false;
+  let dataForNudge = null;
   let gridString = "";
   
   if (typeof cells !== 'undefined') {
@@ -112,6 +113,7 @@ async function submitHighscore() {
         initials: initials, 
         mode: typeof getCurrentGameMode === 'function' ? getCurrentGameMode() : 'classic',
         session_id: typeof sessionId !== 'undefined' ? sessionId : '',
+        nudge_token: window.WSNudges ? window.WSNudges.token() : null,
         score: typeof currentScore !== 'undefined' ? currentScore : 0, 
         grid: gridString,
         word_events: getSubmittedWordEvents()
@@ -131,6 +133,7 @@ async function submitHighscore() {
     }
 
     isNewTopScore = data.is_top_score === true;
+    dataForNudge = { mode: requestBody.mode, scoreId: data.nudge_score_id, active: data.nudge_active === true };
 
     // The server owns Scrabble scoring. Keep the completed-game UI in sync with
     // the exact score and events that were persisted, even if a stale browser
@@ -166,6 +169,9 @@ async function submitHighscore() {
   }
 
   loadLeaderboard();
+  if (isNewTopScore && window.WSNudges && Number.isInteger(dataForNudge?.scoreId)) {
+    window.WSNudges.show(document.getElementById('leaderboard-modal'), dataForNudge.mode, dataForNudge.scoreId, dataForNudge.active);
+  }
 }
 
 function skipToLeaderboard() {
@@ -185,7 +191,11 @@ async function loadLeaderboard() {
   
   listEl.innerHTML = '<li style="border:none; justify-content:center;">Loading...</li>';
   const leaderboardModal = document.getElementById('leaderboard-modal');
-  if (leaderboardModal) leaderboardModal.classList.add('active');
+  if (leaderboardModal) {
+    leaderboardModal.classList.add('active');
+    leaderboardModal.querySelector('.nudge-panel')?.remove();
+    window.WSNudges?.showManage(leaderboardModal);
+  }
   if (typeof topBarEl !== 'undefined' && topBarEl) topBarEl.style.opacity = '0';
 
   try {

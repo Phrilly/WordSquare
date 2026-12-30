@@ -1,3 +1,13 @@
+.nudge-panel {
+  margin: 12px 0;
+  text-align: center;
+}
+
+.nudge-panel button,
+.nudge-manage {
+  margin: 4px;
+}
+
 .lb-two-col {
   display: grid;
   grid-template-columns: 1fr auto;
@@ -158,6 +168,16 @@
   line-height: 1;
   text-align: center;
   flex-shrink: 0;
+}
+
+.lb-monster-badge {
+  min-width: 1.4em;
+  margin-left: 6px;
+  font-size: 18px;
+  line-height: 1;
+  text-align: center;
+  flex-shrink: 0;
+  cursor: help;
 }
 
 .grid-cell.first-go-cell {

@@ -135,6 +135,9 @@ html { overflow-y:auto; }
 .boggle-help-modal ul { max-width:420px; margin:0; padding-left:22px; line-height:1.35; }
 .boggle-help-modal li { margin:7px 0; }
 .boggle-help-modal button { position:absolute; top:10px; right:10px; width:auto; margin:0; }
+.boggle-shame-modal { justify-content:center; align-items:center; text-align:center; gap:4px; }
+.boggle-shame-modal p { max-width:360px; margin:0 0 18px; font-size:clamp(15px,4.5vw,19px); line-height:1.4; }
+.boggle-shame-modal button { position:static; margin:0 auto; }
 @media (max-height:700px) {
   .boggle-page.is-embedded .boggle-app { width:min(100%, calc(100vh - 260px)); }
   .boggle-page.is-embedded .boggle-preview { min-height:52px; padding:6px; }

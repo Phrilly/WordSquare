@@ -137,12 +137,12 @@ if ($requestedMode !== '') {
 }
 
 if ($isBoggleDay) {
-    header('Location: boggle.php', true, 302);
+    header('Location: boggle.php' . (($_GET['nudge'] ?? null) === '1' ? '?nudge=1' : ''), true, 302);
     exit;
 }
 
 if ($isSloggleDay) {
-    header('Location: sloggle.php', true, 302);
+    header('Location: sloggle.php' . (($_GET['nudge'] ?? null) === '1' ? '?nudge=1' : ''), true, 302);
     exit;
 }
 
@@ -171,6 +171,7 @@ $appVersion = '1.5.3';
 <head>
   <meta charset="UTF-8">
   <meta name="viewport" content="width=device-width, initial-scale=1.0">
+  <link rel="manifest" href="manifest.webmanifest">
   <title>Word Square - <?= htmlspecialchars($modeDisplayName, ENT_QUOTES, 'UTF-8') ?></title>
   <link rel="icon" type="image/png" href="favicon.png">
   <link rel="apple-touch-icon" href="favicon.png">
@@ -504,6 +505,7 @@ $appVersion = '1.5.3';
   <script src="<?= autoVer('js/gameplay-topup.js') ?>" defer></script>
   <?php endif; ?>
   
+  <script src="<?= autoVer('js/nudges.js') ?>" defer></script>
   <script src="<?= autoVer('js/leaderboard.js') ?>" defer></script>
   <script src="<?= autoVer('js/ai.js') ?>" defer></script>
   <script src="<?= autoVer('js/startup.js') ?>" defer></script>

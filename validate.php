@@ -10,6 +10,7 @@ ini_set('error_log', __DIR__ . '/php-error.log');
 
 // Shared Scrabble rules (seed + daily special-square layout). Side-effect free.
 require_once __DIR__ . '/scrabble.php';
+require_once __DIR__ . '/nudges.php';
 
 function jsonResponse(array $payload, int $statusCode = 200): void
 {
@@ -160,7 +161,9 @@ function fetchFirstGoLeaderboard(PDO $pdo, string $table, DateTimeImmutable $day
 {
     $allowedColumns = [
         's.initials, s.score',
+        's.initials, s.score, s.flagged',
         's.id, s.initials, s.score, s.grid, s.word_events_json, s.created_at',
+        's.id, s.initials, s.score, s.words_json, s.round_scores, s.flagged',
         's.id, s.initials, s.score, s.words_json, s.round_scores',
         's.id, s.initials, s.score, s.words_json',
     ];
@@ -216,6 +219,13 @@ function fetchBoggleHighscoreRows(PDO $pdo, string $variant = 'boggle'): array
 {
     $table = boggleTableForVariant($variant);
     $today = new DateTimeImmutable('today', new DateTimeZone('UTC'));
+    try {
+        return fetchFirstGoLeaderboard($pdo, $table, $today, null, 's.id, s.initials, s.score, s.words_json, s.round_scores, s.flagged');
+    } catch (PDOException $e) {
+        if (!isMissingColumnError($e)) {
+            throw $e;
+        }
+    }
     try {
         return fetchFirstGoLeaderboard($pdo, $table, $today, null, 's.id, s.initials, s.score, s.words_json, s.round_scores');
     } catch (PDOException $e) {
@@ -306,12 +316,17 @@ function fetchBoggleRoundBests(PDO $pdo, string $variant): array
 /**
  * @param list<int>|null $roundScores
  */
-function insertBoggleHighscore(PDO $pdo, string $initials, int $score, string $wordsJson, ?array $roundScores, string $variant = 'boggle'): void
+function insertBoggleHighscore(PDO $pdo, string $initials, int $score, string $wordsJson, ?array $roundScores, string $variant = 'boggle', bool $flagged = false): void
 {
     $table = boggleTableForVariant($variant);
     $roundScoresJson = $roundScores === null ? null : json_encode($roundScores, JSON_THROW_ON_ERROR);
+    $flaggedValue = $flagged ? 1 : 0;
 
     $attempts = [
+        [
+            'sql' => "INSERT INTO {$table} (initials, score, words_json, round_scores, flagged) VALUES (:initials, :score, :words_json, :round_scores, :flagged)",
+            'params' => [':initials' => $initials, ':score' => $score, ':words_json' => $wordsJson, ':round_scores' => $roundScoresJson, ':flagged' => $flaggedValue],
+        ],
         [
             'sql' => "INSERT INTO {$table} (initials, score, words_json, round_scores) VALUES (:initials, :score, :words_json, :round_scores)",
             'params' => [':initials' => $initials, ':score' => $score, ':words_json' => $wordsJson, ':round_scores' => $roundScoresJson],
@@ -738,7 +753,6 @@ try {
 
 // ==== DIAGNOSTIC NET START ====
 $rawInput = file_get_contents('php://input');
-error_log("--- DIAGNOSTIC INBOUND PAYLOAD ---: " . $rawInput);
 
 $input = json_decode($rawInput, true);
 
@@ -812,6 +826,7 @@ if (isset($input['action'])) {
                 $words = json_decode((string)($score['words_json'] ?? '[]'), true);
                 $score['words'] = is_array($words) ? array_values(array_filter($words, 'is_string')) : [];
                 $score['round_scores'] = decodeBoggleRoundScores($score['round_scores'] ?? null);
+                $score['flagged'] = (bool)($score['flagged'] ?? false);
                 unset($score['words_json']);
             }
             unset($score);
@@ -848,9 +863,18 @@ if (isset($input['action'])) {
             jsonResponse(['error' => 'Unable to save Boggle words.'], 500);
         }
         $roundScores = normaliseBoggleRoundScores($input['round_scores'] ?? null, $score);
+        // The client is the only one watching for the in-round "manually trying
+        // combinations" pattern, so this is trusted the same way the rest of the
+        // submitted match data already is; it only drives a cosmetic badge.
+        $flagged = ($input['flagged'] ?? false) === true;
 
         try {
-            insertBoggleHighscore($pdo, $initials, $score, $wordsJson, $roundScores, $variant);
+            $nudgeEnabled = nudgesReady($pdo, $nudgeVapid ?? null);
+            if ($nudgeEnabled) {
+                $pdo->beginTransaction();
+                nudgeLock($pdo, $variant);
+            }
+            insertBoggleHighscore($pdo, $initials, $score, $wordsJson, $roundScores, $variant, $flagged);
             $newId = (int)$pdo->lastInsertId();
 
             $scoreTable = boggleTableForVariant($variant);
@@ -863,11 +887,26 @@ if (isset($input['action'])) {
             ");
             $topScoreId = (int)$topScoreStmt->fetchColumn();
 
+            $nudgeResult = null;
+            if ($nudgeEnabled) {
+                $nudgeResult = nudgeRecordScore($pdo, $variant, $newId, nudgeOwnerHash($input['nudge_token'] ?? null));
+                $pdo->commit();
+                try {
+                    nudgeSendPending($pdo, $nudgeVapid, 1);
+                } catch (Throwable $e) {
+                    error_log('Boggle nudge delivery failed: ' . $e::class);
+                }
+            }
             jsonResponse([
                 'success' => true,
-                'is_top_score' => $newId === $topScoreId
+                'is_top_score' => $newId === $topScoreId,
+                'nudge_score_id' => $nudgeResult !== null && $nudgeResult['is_top'] && nudgeOwnerHash($input['nudge_token'] ?? null) !== null ? $newId : null,
+                'nudge_active' => $nudgeResult['active'] ?? false,
             ]);
-        } catch (PDOException $e) {
+        } catch (PDOException | RuntimeException $e) {
+            if ($pdo->inTransaction()) {
+                $pdo->rollBack();
+            }
             error_log('validate.php save_boggle_highscore failed: ' . $e->getMessage());
             jsonResponse(['error' => 'Failed to save Boggle high score.'], 500);
         }
@@ -996,6 +1035,11 @@ if (isset($input['action'])) {
         }
 
         try {
+            $nudgeEnabled = nudgesReady($pdo, $nudgeVapid ?? null);
+            if ($nudgeEnabled) {
+                $pdo->beginTransaction();
+                nudgeLock($pdo, $mode);
+            }
             $pdo->prepare('INSERT INTO highscores (initials, mode, score, grid, word_events_json) VALUES (:initials, :mode, :score, :grid, :word_events_json)')
                 ->execute([':initials' => $initials, ':mode' => $mode, ':score' => $score, ':grid' => $grid, ':word_events_json' => $wordEventsJson]);
             $newId = (int)$pdo->lastInsertId();
@@ -1019,13 +1063,28 @@ if (isset($input['action'])) {
             $topScoreId = $stmtTop->fetchColumn();
             $isTopScore = $topScoreId !== false && (int)$topScoreId === $newId;
 
+            $nudgeResult = null;
+            if ($nudgeEnabled) {
+                $nudgeResult = nudgeRecordScore($pdo, $mode, $newId, nudgeOwnerHash($input['nudge_token'] ?? null));
+                $pdo->commit();
+                try {
+                    nudgeSendPending($pdo, $nudgeVapid, 1);
+                } catch (Throwable $e) {
+                    error_log('High score nudge delivery failed: ' . $e::class);
+                }
+            }
             jsonResponse([
                 'success' => true,
                 'is_top_score' => $isTopScore,
                 'verified_score' => $score,
                 'word_events' => $wordEvents,
+                'nudge_score_id' => $nudgeResult !== null && $nudgeResult['is_top'] && nudgeOwnerHash($input['nudge_token'] ?? null) !== null ? $newId : null,
+                'nudge_active' => $nudgeResult['active'] ?? false,
             ]);
-        } catch (PDOException $e) {
+        } catch (PDOException | RuntimeException $e) {
+            if ($pdo->inTransaction()) {
+                $pdo->rollBack();
+            }
             error_log('validate.php save_score failed: ' . $e->getMessage());
             jsonResponse(['error' => 'Failed to save score.'], 500);
         }
@@ -1121,7 +1180,16 @@ if (isset($input['action'])) {
             $dayStart = new DateTimeImmutable($yesterdayUtc->format('Y-m-d') . ' 00:00:00', new DateTimeZone('UTC'));
             $isBoggle = in_array($expectedMode, ['boggle', 'sloggle'], true);
             $table = $isBoggle ? boggleTableForVariant($expectedMode) : 'highscores';
-            $rows = fetchFirstGoLeaderboard($pdo, $table, $dayStart, $isBoggle ? null : $expectedMode, 's.initials, s.score');
+            try {
+                $columns = $isBoggle ? 's.initials, s.score, s.flagged' : 's.initials, s.score';
+                $rows = fetchFirstGoLeaderboard($pdo, $table, $dayStart, $isBoggle ? null : $expectedMode, $columns);
+            } catch (PDOException $e) {
+                if (!$isBoggle || !isMissingColumnError($e)) {
+                    throw $e;
+                }
+                error_log('validate.php get_yesterdays_scores flagged column missing; using older query.');
+                $rows = fetchFirstGoLeaderboard($pdo, $table, $dayStart, null, 's.initials, s.score');
+            }
 
             $scores = [];
             foreach ($rows as $row) {
@@ -1129,6 +1197,7 @@ if (isset($input['action'])) {
                     'initials' => (string)($row['initials'] ?? ''),
                     'score' => (int)($row['score'] ?? 0),
                     'first_go' => (int)($row['first_go'] ?? 0) === 1,
+                    'flagged' => (bool)($row['flagged'] ?? false),
                 ];
             }
 

@@ -381,7 +381,7 @@ document.addEventListener('DOMContentLoaded', async () => {
     loadingScreen.style.display = 'none';
   }
 
-  if (winnerData && winnerData.winner_initials) {
+  if (winnerData && winnerData.winner_initials && new URLSearchParams(location.search).get('nudge') !== '1') {
     showWinnerOverlay(winnerData.winner_initials, winnerData.score);
   }
 
@@ -389,6 +389,7 @@ document.addEventListener('DOMContentLoaded', async () => {
   const openingScreen = document.getElementById('opening-screen');
   const openingGrid = document.getElementById('opening-grid');
   if (openingScreen && openingGrid) {
+    window.WSNudges?.showManage(openingScreen);
     openingGrid.innerHTML = '';
     let highscores = (hsData && Array.isArray(hsData.highscores)) ? hsData.highscores : [];
     const openingMarkers = typeof window.WSFirstGo !== 'undefined' ? window.WSFirstGo.markersFor(highscores) : [];

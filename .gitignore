@@ -2,6 +2,7 @@
 
 # Ignore the secure database configuration file
 config.php
+vendor/
 
 # Ignore system files
 .DS_Store

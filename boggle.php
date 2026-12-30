@@ -24,6 +24,8 @@ $variantConfig = [
 <head>
   <meta charset="UTF-8">
   <meta name="viewport" content="width=device-width, initial-scale=1.0">
+  <link rel="manifest" href="manifest.webmanifest">
+  <link rel="apple-touch-icon" href="favicon.png">
   <title>Word Square - <?= $isSloggle ? 'Sloggle (Slow Boggle)' : 'Boggle' ?></title>
   <link rel="stylesheet" href="<?= htmlspecialchars(autoVer('css/base.css'), ENT_QUOTES, 'UTF-8') ?>">
   <link rel="stylesheet" href="<?= htmlspecialchars(autoVer('css/board.css'), ENT_QUOTES, 'UTF-8') ?>">
@@ -101,6 +103,10 @@ $variantConfig = [
         </ul>
         <button id="boggle-close-help" class="arcade-btn" type="button">CLOSE</button>
       </section>
+      <section id="boggle-shame-modal" class="boggle-help-modal boggle-shame-modal" hidden aria-modal="true" aria-live="assertive" aria-label="Combination-guessing warning">
+        <p id="boggle-shame-text"></p>
+        <button id="boggle-shame-ok" class="arcade-btn" type="button" hidden>OK</button>
+      </section>
     </section>
     <section class="boggle-found" aria-labelledby="boggle-found-title">
       <h2 id="boggle-found-title">WORDS FOUND</h2>
@@ -109,6 +115,7 @@ $variantConfig = [
   </main>
   <script>window.BOGGLE_CONFIG = <?= json_encode($variantConfig, JSON_HEX_TAG | JSON_HEX_AMP | JSON_HEX_APOS | JSON_HEX_QUOT | JSON_THROW_ON_ERROR) ?>;</script>
   <script src="<?= htmlspecialchars(autoVer('js/first-go.js'), ENT_QUOTES, 'UTF-8') ?>" defer></script>
+  <script src="<?= htmlspecialchars(autoVer('js/nudges.js'), ENT_QUOTES, 'UTF-8') ?>" defer></script>
   <script src="<?= htmlspecialchars(autoVer('js/boggle.js'), ENT_QUOTES, 'UTF-8') ?>" defer></script>
 </body>
 </html>

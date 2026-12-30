@@ -46,9 +46,29 @@ const BOGGLE_UK_SPELLING_MAP = {
   'METER': 'METRE',
   'METERS': 'METRES'
 };
+// "Monster of Shame" detection: a level that rises with rapid, concentrated
+// wrong guesses (manually trying combinations rather than known words) and
+// drains back down on its own otherwise. Because it drains continuously
+// rather than resetting on a fixed window, pacing guesses to dodge a
+// specific window doesn't help - sustained guessing keeps the level
+// climbing regardless of how it's spaced out, while occasional, spread-out
+// mistakes fade away before they add up to anything. Duplicate finds and
+// aborted selections under four tiles never feed it.
+const SHAME_BUCKET_INCREMENT = 10;
+const SHAME_BUCKET_DRAIN_PER_SECOND = SHAME_BUCKET_INCREMENT / 60;
+const SHAME_WARNING_1_THRESHOLD = 35;
+const SHAME_WARNING_2_THRESHOLD = 60;
+const SHAME_FLAG_THRESHOLD = 85;
+const SHAME_WARNING_1_TEXT = 'That\'s a lot of guesses \u2014 slow down and think of a word you actually know.';
+const SHAME_WARNING_2_TEXT = 'Still guessing a lot. Keep this up and you\'ll earn a Monster of Shame.';
+const SHAME_FLAGGED_TEXT = 'You\'ve earned the Monster of Shame for too much guessing this game \uD83D\uDC7E';
+const SHAME_WARNING_1_DELAY_MS = 1000;
+const SHAME_WARNING_2_DELAY_MS = 3000;
+const SHAME_FLAGGED_DELAY_MS = 5000;
 const state = {
   tiles: [], path: [], words: new Map(), round: 1, roundScores: [], roundWords: [], maxRoundScores: [], maxRoundWords: [], seconds: BOGGLE_SECONDS,
-  dictionary: new Set(), locked: true, timer: null, desktopPathDrawing: false, selectionComplete: false, selectionFeedback: null, submissionTimer: null, ignoreNextMouseClick: false, scoreScreen: 'opening'
+  dictionary: new Set(), locked: true, timer: null, desktopPathDrawing: false, selectionComplete: false, selectionFeedback: null, submissionTimer: null, ignoreNextMouseClick: false, scoreScreen: 'opening',
+  inputSuspended: false, shameBucket: 0, shameBucketUpdatedAt: Date.now(), shameLevel: 0, flagged: false
 };
 const el = {
   grid: document.getElementById('boggle-grid'),
@@ -65,6 +85,9 @@ const el = {
   summary: document.getElementById('boggle-summary'),
   help: document.getElementById('boggle-help-modal'),
   closeHelp: document.getElementById('boggle-close-help'),
+  shameModal: document.getElementById('boggle-shame-modal'),
+  shameText: document.getElementById('boggle-shame-text'),
+  shameOk: document.getElementById('boggle-shame-ok'),
   previewPanel: document.querySelector('.boggle-preview'),
   foundPanel: document.querySelector('.boggle-found')
 };
@@ -268,9 +291,60 @@ function total() {
   return state.roundScores.reduce((sum, value) => sum + value, 0) + (state.locked ? 0 : roundScore());
 }
 
+// Tile input is blocked both when the round is truly over (state.locked) and
+// while a Monster of Shame warning modal is up (state.inputSuspended) - the
+// two are kept separate so a warning never affects the live score the way
+// the round-over lock intentionally does.
+function inputBlocked() {
+  return state.locked || state.inputSuspended;
+}
+
 function message(text, invalid = false) {
   el.status.textContent = text;
   el.status.style.color = invalid ? '#fecaca' : '#ffffff';
+}
+
+function applyShameDecay() {
+  const now = Date.now();
+  const elapsedSeconds = Math.max(0, (now - state.shameBucketUpdatedAt) / 1000);
+  state.shameBucket = Math.max(0, state.shameBucket - (elapsedSeconds * SHAME_BUCKET_DRAIN_PER_SECOND));
+  state.shameBucketUpdatedAt = now;
+}
+
+function registerBadGuess() {
+  if (state.shameLevel >= 3) return;
+  applyShameDecay();
+  state.shameBucket += SHAME_BUCKET_INCREMENT;
+  evaluateShameLevel();
+}
+
+function evaluateShameLevel() {
+  if (state.shameLevel === 0 && state.shameBucket >= SHAME_WARNING_1_THRESHOLD) {
+    state.shameLevel = 1;
+    showShameModal(SHAME_WARNING_1_TEXT, SHAME_WARNING_1_DELAY_MS);
+  } else if (state.shameLevel === 1 && state.shameBucket >= SHAME_WARNING_2_THRESHOLD) {
+    state.shameLevel = 2;
+    showShameModal(SHAME_WARNING_2_TEXT, SHAME_WARNING_2_DELAY_MS);
+  } else if (state.shameLevel === 2 && state.shameBucket >= SHAME_FLAG_THRESHOLD) {
+    state.shameLevel = 3;
+    state.flagged = true;
+    showShameModal(SHAME_FLAGGED_TEXT, SHAME_FLAGGED_DELAY_MS);
+  }
+}
+
+// The round timer keeps running while this is open - the forced wait is the
+// point, not an accident, so it is never paused here.
+function showShameModal(text, delayMs) {
+  resetTouchSelections();
+  cancelSubmission();
+  state.inputSuspended = true;
+  el.shameText.textContent = text;
+  el.shameOk.hidden = true;
+  el.shameModal.hidden = false;
+  render();
+  window.setTimeout(() => {
+    el.shameOk.hidden = false;
+  }, delayMs);
 }
 
 let renderedTilesKey = '';
@@ -282,7 +356,7 @@ function createTileButton(index) {
   button.className = 'grid-cell boggle-tile';
   button.dataset.index = String(index);
   button.addEventListener('pointerdown', event => {
-    if (state.locked) return;
+    if (inputBlocked()) return;
     if (event.pointerType !== 'mouse') return;
     event.preventDefault();
     state.ignoreNextMouseClick = true;
@@ -311,7 +385,7 @@ function createTileButton(index) {
 }
 
 function activateTile(index) {
-  if (state.locked || clearRejectedSelection()) return;
+  if (inputBlocked() || clearRejectedSelection()) return;
   if (state.path.at(-1) === index && state.path.length > 0) {
     completeSelection();
     return;
@@ -368,7 +442,7 @@ function finishTouchSelection(event, cancelled) {
   // Process overlapping touches in the order they started, even if released out of order.
   while (touchSelections.length > 0 && touchSelections[0].result !== 'pending') {
     const completed = touchSelections.shift();
-    if (state.locked) continue;
+    if (inputBlocked()) continue;
     if (completed.result === 'clear') {
       if (state.path.length > 0) clearCurrentSelection('Word selection cleared.');
       continue;
@@ -408,7 +482,7 @@ function render() {
     button.classList.toggle('is-last-selected', state.selectionComplete && state.path.at(-1) === index);
     button.classList.toggle('is-invalid-selection', state.selectionFeedback === 'invalid' && state.path.includes(index));
     button.classList.toggle('is-duplicate-selection', state.selectionFeedback === 'duplicate' && state.path.includes(index));
-    button.disabled = state.locked;
+    button.disabled = inputBlocked();
   });
 
   el.preview.replaceChildren(...state.path.map(index => {
@@ -417,8 +491,8 @@ function render() {
     tile.textContent = tileText(index);
     return tile;
   }));
-  el.backspace.disabled = state.locked || state.path.length === 0;
-  el.clear.disabled = state.locked || state.path.length === 0;
+  el.backspace.disabled = inputBlocked() || state.path.length === 0;
+  el.clear.disabled = inputBlocked() || state.path.length === 0;
   
   // Render Score as mini-tiles
   const scoreStr = String(total());
@@ -463,7 +537,7 @@ function render() {
 }
 
 function select(index) {
-  if (state.locked) return;
+  if (inputBlocked()) return;
   if (clearRejectedSelection()) return;
 
   const last = state.path.at(-1);
@@ -504,7 +578,7 @@ function completeSelection() {
   cancelSubmission();
   state.submissionTimer = window.setTimeout(() => {
     state.submissionTimer = null;
-    if (state.selectionComplete && !state.locked) submit();
+    if (state.selectionComplete && !inputBlocked()) submit();
   }, 120);
 }
 
@@ -552,6 +626,7 @@ function submit() {
     state.selectionFeedback = 'invalid';
     render();
     message('Not in the British English dictionary. Tap a highlighted tile to clear.', true);
+    registerBadGuess();
     return;
   }
 
@@ -659,6 +734,14 @@ function createLeaderboardRow(entry, index, isInteractive = true, showRounds = f
     markerEl.title = 'First submission of the day';
     markerEl.textContent = marker;
     row.append(markerEl);
+  }
+  if (entry.flagged) {
+    const shameEl = document.createElement('span');
+    shameEl.className = 'lb-monster-badge';
+    shameEl.title = 'Monster of Shame';
+    shameEl.setAttribute('aria-label', 'Monster of Shame');
+    shameEl.textContent = '\u{1F47E}';
+    row.append(shameEl);
   }
   if (showRounds) {
     row.classList.add('has-rounds');
@@ -772,7 +855,7 @@ async function saveLeaderboardScore(score, initials) {
   const response = await fetch('validate.php', {
     method: 'POST',
     headers: { 'Content-Type': 'application/json' },
-    body: JSON.stringify({ action: 'save_boggle_highscore', variant: BOGGLE_VARIANT.id, initials, score, words: state.roundWords.flat(), round_scores: state.roundScores })
+    body: JSON.stringify({ action: 'save_boggle_highscore', variant: BOGGLE_VARIANT.id, initials, score, words: state.roundWords.flat(), round_scores: state.roundScores, flagged: state.flagged, nudge_token: window.WSNudges ? window.WSNudges.token() : null })
   });
   if (!response.ok) throw new Error('Unable to save Boggle score.');
 
@@ -843,6 +926,7 @@ async function showLeaderboard(isTopScore = false) {
     el.summary.append(yourWords);
   }
   el.summary.append(scores, playAgain);
+  window.WSNudges?.showManage(el.summary);
 
   if (isTopScore) triggerHighScoreBurst();
 
@@ -949,10 +1033,14 @@ function openScoreEntry(score) {
   const maximumSummary = gameMaximum === null
     ? ''
     : `<p>Theoretical maximum: <strong>${gameMaximum}</strong></p>`;
+  const shameNotice = state.flagged
+    ? '<p>\u{1F47E} <strong>Monster of Shame</strong> \u2014 this game had a lot of guessing instead of real words.</p>'
+    : '';
   el.summary.innerHTML = `
     <h2 style="margin-top:0; color:var(--highlight);">GAME OVER</h2>
     <p>${roundResults}</p>
     ${maximumSummary}
+    ${shameNotice}
     <div style="font-size:20px; margin-bottom:25px;">
       Final Score: <strong id="final-score-display" style="color:var(--highlight)">${score}</strong>
     </div>
@@ -1055,6 +1143,9 @@ function openScoreEntry(score) {
     try {
       const result = await saveLeaderboardScore(score, input.value);
       await showLeaderboard(result.is_top_score === true);
+      if (result.is_top_score === true && window.WSNudges && Number.isInteger(result.nudge_score_id)) {
+        window.WSNudges.show(el.summary, BOGGLE_VARIANT.id, result.nudge_score_id, result.nudge_active === true);
+      }
     } catch (error) {
       message('Score could not be saved.', true);
       saveButton.disabled = false;
@@ -1252,6 +1343,10 @@ function startMatch() {
   state.roundWords = [];
   state.maxRoundScores = [];
   state.maxRoundWords = [];
+  state.shameBucket = 0;
+  state.shameBucketUpdatedAt = Date.now();
+  state.shameLevel = 0;
+  state.flagged = false;
   startRound(1);
 }
 
@@ -1279,6 +1374,7 @@ async function showOpeningLeaderboard(initialScores = null) {
   startButton.textContent = 'START GAME';
   startButton.addEventListener('click', startMatch);
   el.summary.append(title, scores, rules, startButton);
+  window.WSNudges?.showManage(el.summary);
 
   if (Array.isArray(initialScores)) {
     renderLeaderboard(initialScores, scores, false);
@@ -1368,7 +1464,7 @@ async function showStartScreen() {
     getYesterdaysDailyWinner().catch(() => null),
     getLeaderboardScores().catch(() => [])
   ]);
-  if (winner) {
+  if (winner && new URLSearchParams(location.search).get('nudge') !== '1') {
     showArrivalCelebration(winner);
     return;
   }
@@ -1439,8 +1535,13 @@ el.helpButton.addEventListener('click', () => {
 el.closeHelp.addEventListener('click', () => {
   el.help.hidden = true;
 });
+el.shameOk.addEventListener('click', () => {
+  el.shameModal.hidden = true;
+  state.inputSuspended = false;
+  render();
+});
 el.grid.addEventListener('pointerdown', event => {
-  if (event.pointerType !== 'touch' || state.locked || !el.help.hidden || !el.summary.hidden) return;
+  if (event.pointerType !== 'touch' || inputBlocked() || !el.help.hidden || !el.shameModal.hidden || !el.summary.hidden) return;
   if (!(event.target instanceof Element) || (event.target !== el.grid && !event.target.closest('.boggle-tile'))) return;
   const button = touchTileAt(event.clientX, event.clientY);
   if (!button) return;
@@ -1462,7 +1563,7 @@ el.grid.addEventListener('lostpointercapture', event => {
   if (event.pointerType === 'touch') finishTouchSelection(event, true);
 });
 el.grid.addEventListener('pointermove', event => {
-  if (event.pointerType !== 'mouse' || !state.desktopPathDrawing || state.locked) return;
+  if (event.pointerType !== 'mouse' || !state.desktopPathDrawing || inputBlocked()) return;
 
   const tile = getDragTile(event);
   if (!tile) return;
@@ -1480,7 +1581,7 @@ window.addEventListener('blur', () => {
   state.desktopPathDrawing = false;
 });
 window.addEventListener('keydown', event => {
-  if (event.key !== 'Escape' || state.locked || state.path.length === 0 || !el.help.hidden) return;
+  if (event.key !== 'Escape' || inputBlocked() || state.path.length === 0 || !el.help.hidden) return;
   event.preventDefault();
   resetTouchSelections();
   clearCurrentSelection('Word selection cleared.');
